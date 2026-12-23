@@ -1,7 +1,7 @@
 package pqerr
 
 // Compilation time check for interface implementation.
-var _ error = Error("") //nolint: errcheck
+var _ error = (*Error)(nil)
 
 const (
 	// ErrInvalidID shows that identifier is invalid.

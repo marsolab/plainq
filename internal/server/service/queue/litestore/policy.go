@@ -596,7 +596,7 @@ func (s *Storage) deleteWithPolicy(
 	input *v1.DeleteRequest,
 	mutation policytx.Mutation,
 ) (_ *v1.DeleteResponse, err error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginQueueWrite(ctx, s.db)
 	if err != nil {
 		return nil, fmt.Errorf("begin queue ack transaction: %w", err)
 	}

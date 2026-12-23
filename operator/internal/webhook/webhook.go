@@ -394,7 +394,7 @@ func invalid(obj client.Object, kind string, errs field.ErrorList) error {
 		return nil
 	}
 
-	return apierrors.NewInvalid(
+	return apierrors.NewInvalid( //nolint:wrapcheck // Admission needs the original Kubernetes StatusError.
 		schema.GroupKind{Group: plainqv1alpha1.GroupVersion.Group, Kind: kind},
 		obj.GetName(), errs)
 }
