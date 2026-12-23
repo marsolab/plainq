@@ -769,3 +769,25 @@ func TestDeleteQueueToleratesAlreadyGone(t *testing.T) {
 		t.Fatalf("delete: %v", err)
 	}
 }
+
+func TestQueueDurationJSON(t *testing.T) {
+	for _, body := range []string{
+		`{"queueId":"q","retentionPeriodSeconds":"604800","visibilityTimeoutSeconds":"60"}`,
+		`{"queueId":"q","retentionPeriodSeconds":604800,"visibilityTimeoutSeconds":60}`,
+	} {
+		var q plainqapi.Queue
+		if err := json.Unmarshal(
+			[]byte(body),
+			&q,
+		); err != nil || q.QueueID != "q" || q.RetentionPeriodSeconds != 604800 ||
+			q.VisibilityTimeoutSeconds != 60 {
+			t.Fatalf("queue: %+v, error: %v", q, err)
+		}
+	}
+	for _, body := range []string{`{"retentionPeriodSeconds":"-1"}`, `{"visibilityTimeoutSeconds":"1.5"}`, `{"retentionPeriodSeconds":"18446744073709551616"}`} {
+		var q plainqapi.Queue
+		if json.Unmarshal([]byte(body), &q) == nil {
+			t.Fatalf("accepted invalid duration: %s", body)
+		}
+	}
+}

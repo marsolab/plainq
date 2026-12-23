@@ -2,6 +2,7 @@ package plainqapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -49,7 +50,6 @@ type listQueuesResponse struct {
 	Queues     []Queue `json:"queues"`
 	NextCursor string  `json:"nextCursor"`
 	HasMore    bool    `json:"hasMore"`
-	TotalCount int64   `json:"totalCount"`
 }
 
 // purgeQueueResponse reports how many messages were removed.
@@ -227,4 +227,40 @@ func (c *Client) QueueMessageCount(ctx context.Context, queueID string) (int, er
 	}
 
 	return len(resp.Messages), nil
+}
+
+// UnmarshalJSON accepts both protobuf JSON strings and legacy numeric seconds.
+func (q *Queue) UnmarshalJSON(data []byte) error {
+	type plain Queue
+
+	var v struct {
+		plain
+		Retention  json.Number `json:"retentionPeriodSeconds"`
+		Visibility json.Number `json:"visibilityTimeoutSeconds"`
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return fmt.Errorf("decode queue: %w", err)
+	}
+
+	for _, field := range []struct {
+		value json.Number
+		dst   *uint64
+	}{
+		{v.Retention, &v.RetentionPeriodSeconds}, {v.Visibility, &v.VisibilityTimeoutSeconds},
+	} {
+		if field.value == "" {
+			continue
+		}
+
+		n, err := strconv.ParseUint(string(field.value), 10, 64)
+		if err != nil {
+			return fmt.Errorf("parse queue duration: %w", err)
+		}
+
+		*field.dst = n
+	}
+
+	*q = Queue(v.plain)
+
+	return nil
 }

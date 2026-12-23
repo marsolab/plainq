@@ -236,7 +236,7 @@ func (s *Storage) CreateQueue(ctx context.Context, input *v1.CreateQueueRequest)
 		}
 	}
 
-	tx, txErr := pqlite.BeginTx(ctx, s.db)
+	tx, txErr := beginQueueWrite(ctx, s.db)
 	if txErr != nil {
 		return nil, fmt.Errorf(fmtBeginTxError, txErr)
 	}
@@ -447,7 +447,7 @@ func (s *Storage) PurgeQueue(ctx context.Context, input *v1.PurgeQueueRequest) (
 		return nil, err
 	}
 
-	tx, txErr := pqlite.BeginTx(ctx, s.db)
+	tx, txErr := beginQueueWrite(ctx, s.db)
 	if txErr != nil {
 		return nil, fmt.Errorf("begin transaction: %w", txErr)
 	}
@@ -519,7 +519,7 @@ func (s *Storage) DeleteQueue(ctx context.Context, input *v1.DeleteQueueRequest)
 	queueID := input.GetQueueId()
 	scope := queue.ScopeFromContext(ctx)
 
-	tx, txErr := pqlite.BeginTx(ctx, s.db)
+	tx, txErr := beginQueueWrite(ctx, s.db)
 	if txErr != nil {
 		return nil, fmt.Errorf("begin transaction: %w", normalizePubSubError(txErr, pubSubDeleteQueue))
 	}
@@ -714,7 +714,7 @@ func (s *Storage) Send(ctx context.Context, input *v1.SendRequest) (_ *v1.SendRe
 	args, ids := buildSendArgs(ctx, messages, stamped)
 	output.MessageIds = ids
 
-	tx, txErr := pqlite.BeginTx(ctx, s.db)
+	tx, txErr := beginQueueWrite(ctx, s.db)
 	if txErr != nil {
 		return nil, fmt.Errorf("begin transaction: %w", txErr)
 	}
@@ -784,7 +784,7 @@ func (s *Storage) Receive(ctx context.Context, input *v1.ReceiveRequest) (_ *v1.
 		return nil, fmt.Errorf("describe queue (id: %q): %w", queueID, describeErr)
 	}
 
-	tx, txErr := pqlite.BeginTx(ctx, s.db)
+	tx, txErr := beginQueueWrite(ctx, s.db)
 	if txErr != nil {
 		return nil, fmt.Errorf("begin transaction: %w", txErr)
 	}
@@ -1193,7 +1193,7 @@ func (s *Storage) Close() error {
 
 //nolint:cyclop // sErr is set by deferred rollback; covers the full SQL fetch path.
 func (s *Storage) listQueues(ctx context.Context, query string, args []any, pageSize uint32) (_ []*v1.DescribeQueueResponse, sErr error) {
-	tx, txErr := pqlite.BeginTx(ctx, s.db)
+	tx, txErr := beginQueueWrite(ctx, s.db)
 	if txErr != nil {
 		return nil, fmt.Errorf("begin transaction: %w", txErr)
 	}
@@ -1408,4 +1408,20 @@ func queuePropertyToProto(row sqlcgen.QueueProperty) *v1.DescribeQueueResponse {
 	}
 
 	return &resp
+}
+
+// beginQueueWrite reserves SQLite's writer before reading the idempotency
+// record or quota. Concurrent deferred transactions cannot upgrade stale
+// WAL snapshots. The empty UPDATE takes the write lock without changing rows.
+func beginQueueWrite(ctx context.Context, db pqlite.DB) (*sql.Tx, error) {
+	tx, err := pqlite.BeginTx(ctx, db)
+	if err != nil {
+		return nil, fmt.Errorf("begin queue write: %w", err)
+	}
+
+	if _, err = tx.ExecContext(ctx, "UPDATE queue_properties SET queue_id=queue_id WHERE 0"); err != nil {
+		return nil, fmt.Errorf("reserve queue write: %w", errors.Join(err, tx.Rollback()))
+	}
+
+	return tx, nil
 }
